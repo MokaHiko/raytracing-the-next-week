@@ -80,10 +80,13 @@ impl Camera {
 
         let rdisc = random_unit_disc(rng);
         let origin = self.center + rdisc.x * self.defocus_u + rdisc.y * self.defocus_v;
+        let direction = pixel - origin;
+        let time: f32 = rng.random_range(0.0..=1.0);
 
         Ray {
             origin,
-            direction: pixel - origin,
+            direction,
+            time,
         }
     }
 }

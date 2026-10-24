@@ -5,6 +5,8 @@ use ::glam::Vec3;
 pub struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,
+    /// The time of ray propagation from [0..=1].
+    pub time: f32,
 }
 
 impl Ray {

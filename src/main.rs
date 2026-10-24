@@ -49,12 +49,14 @@ trait Hittable {
 
 enum Shape {
     Sphere(Sphere),
+    DynamicSphere(DynamicSphere),
 }
 
 impl Shape {
     fn intersect<T: RangeBounds<f32>>(&self, r: &Ray, range: T) -> Option<Hit> {
         match self {
             Shape::Sphere(sphere) => sphere.intersect(r, range),
+            Shape::DynamicSphere(dy_sphere) => dy_sphere.intersect(r, range),
         }
     }
 }
@@ -103,6 +105,22 @@ impl Hittable for Sphere {
     }
 }
 
+struct DynamicSphere {
+    sphere: Sphere,
+    end: Vec3,
+}
+
+impl Hittable for DynamicSphere {
+    fn intersect<T: RangeBounds<f32>>(&self, ray: &Ray, range: T) -> Option<Hit> {
+        let sphere = Sphere {
+            center: self.sphere.center * (1.0 - ray.time) + self.end * ray.time,
+            ..self.sphere
+        };
+
+        sphere.intersect(ray, range)
+    }
+}
+
 /// Random vector with each component in `[-1.0, 1.0)`.
 fn random_vec3<T: rand::RngCore>(rng: &mut T) -> Vec3 {
     Vec3::new(
@@ -126,12 +144,13 @@ struct Lambertian {
 }
 
 impl Material for Lambertian {
-    fn scatter(&self, rv3: &Vec3, _: &Ray, attenuation: &Color, hit: &Hit) -> Option<Scatter> {
+    fn scatter(&self, rv3: &Vec3, ray: &Ray, attenuation: &Color, hit: &Hit) -> Option<Scatter> {
         Some(Scatter {
             ray: Ray {
                 origin: hit.point,
                 // bias new direction towards normal
                 direction: rv3 + hit.normal,
+                ..*ray
             },
             attenuation: Color(attenuation.0 * self.albedo.0),
         })
@@ -150,6 +169,7 @@ impl Material for Metal {
             origin: hit.point,
             // mirror direction around normal
             direction: ray.direction.reflect(hit.normal).normalize() + self.fuzz * rv3,
+            ..*ray
         };
 
         if ray.direction.dot(hit.normal) > 0.0 {
@@ -197,6 +217,7 @@ impl Material for Dielectric {
                 } else {
                     refract
                 },
+                ..*ray
             },
             attenuation: *attenuation,
         })
@@ -382,9 +403,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     x if x < 0.8 => {
                         let albedo = Color::new(rng.random(), rng.random(), rng.random());
                         objects.push(Object {
-                            shape: Shape::Sphere(Sphere {
-                                center,
-                                radius: 0.2,
+                            shape: Shape::DynamicSphere(DynamicSphere {
+                                sphere: Sphere {
+                                    center,
+                                    radius: 0.2,
+                                },
+                                end: center + Vec3::new(0.0, rng.random_range(0.0..=0.5), 0.0),
                             }),
                             material: Arc::new(Lambertian { albedo }),
                         });
