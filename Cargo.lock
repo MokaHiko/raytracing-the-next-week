@@ -236,7 +236,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "riow"
+name = "rtnw"
 version = "0.1.0"
 dependencies = [
  "glam",

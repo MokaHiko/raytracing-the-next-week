@@ -1,6 +1,6 @@
 /// Image Raytracer
 /// based on the excellent:
-/// https://raytracing.github.io/books/RayTracingInOneWeekend.html
+/// https://raytracing.github.io/books/RayTracingTheNextWeek.html
 ///
 /// Implementation Details:
 /// - Right handed coordinate system
