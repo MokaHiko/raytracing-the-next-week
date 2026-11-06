@@ -1,4 +1,4 @@
-use std::ops::RangeBounds;
+use std::ops::{Bound, RangeBounds};
 
 use crate::{
     aabb,
@@ -48,12 +48,18 @@ impl BvhNode {
         range: &T,
     ) -> Option<(usize, Hit)> {
         if self.aabb.did_hit(r, range) {
-            let hits = [
-                self.left.intersect(bvh, r, range),
-                self.right.intersect(bvh, r, range),
-            ];
+            let left = self.left.intersect(bvh, r, range);
+            let right = match &left {
+                // clip the right-hand search to the nearest hit on the left
+                Some((_, h)) => {
+                    let clipped = (range.start_bound().cloned(), Bound::Excluded(h.t));
+                    self.right.intersect(bvh, r, &clipped)
+                }
+                None => self.right.intersect(bvh, r, range),
+            };
 
-            hits.into_iter()
+            [left, right]
+                .into_iter()
                 .flatten()
                 .min_by(|(_, a), (_, b)| a.t.total_cmp(&b.t))
         } else {
