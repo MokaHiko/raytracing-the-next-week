@@ -10,116 +10,29 @@ use indicatif::{ProgressBar, ProgressStyle};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
-use std::ops::RangeBounds;
 use std::sync::Arc;
 use std::{env, error::Error, io::Write};
 
 mod camera;
 mod color;
+mod hit;
+mod node;
 mod ray;
 mod render_target;
+mod shape;
 
 use camera::{Camera, Description as CameraDescription};
 use color::Color;
+use hit::{Hit, Hittable};
 use ray::Ray;
 use render_target::RenderTarget;
+
+use crate::node::Node;
+use crate::shape::{DynamicSphere, Shape, Sphere};
 
 /// Seed for scene generation, fixed so a render is reproducible and can be
 /// diffed against another run. The value itself is arbitrary.
 const SCENE_SEED: u64 = 0x5EED_B00C_CAFE_1234;
-
-/// Returned by [`Hittable::intersect`].
-struct Hit {
-    point: Vec3,
-    /// Unit normal always opposite to ray.
-    normal: Vec3,
-    /// `true` if ray came from outside the surface.
-    front_face: bool,
-    /// Parameter `t` of intersecting ray.
-    t: f32,
-}
-
-trait Hittable {
-    /// Intersects `r` with object surface.
-    ///
-    /// Returns the ray parameter `t` of hit point `P(t) = O + tD`
-    /// or [`None`] if misses.
-    fn intersect<T: RangeBounds<f32>>(&self, r: &Ray, range: T) -> Option<Hit>;
-}
-
-enum Shape {
-    Sphere(Sphere),
-    DynamicSphere(DynamicSphere),
-}
-
-impl Shape {
-    fn intersect<T: RangeBounds<f32>>(&self, r: &Ray, range: T) -> Option<Hit> {
-        match self {
-            Shape::Sphere(sphere) => sphere.intersect(r, range),
-            Shape::DynamicSphere(dy_sphere) => dy_sphere.intersect(r, range),
-        }
-    }
-}
-
-struct Sphere {
-    center: Vec3,
-    radius: f32,
-}
-
-impl Hittable for Sphere {
-    fn intersect<T: RangeBounds<f32>>(&self, r: &Ray, range: T) -> Option<Hit> {
-        let origin_to_center = self.center - r.origin;
-        let a = r.direction.length_squared();
-        let h = r.direction.dot(origin_to_center);
-        let c = origin_to_center.length_squared() - self.radius * self.radius;
-
-        // discriminant
-        let d = h * h - a * c;
-        if d < 0.0 {
-            return None;
-        }
-
-        // use `-` root of quadratic first
-        let sqrtd = d.sqrt();
-        let mut t = (h - sqrtd) / a;
-        if !range.contains(&t) {
-            // try `+` root
-            t = (h + sqrtd) / a;
-            if !range.contains(&t) {
-                return None;
-            }
-        };
-
-        let point = r.at(t);
-        let normal = (point - self.center).normalize();
-        // determine if ray come from is outside shape's surface
-        let front_face = r.direction.dot(normal) < 0.0;
-        let normal = if front_face { normal } else { normal * -1.0 };
-
-        Some(Hit {
-            point,
-            normal,
-            t,
-            front_face,
-        })
-    }
-}
-
-struct DynamicSphere {
-    sphere: Sphere,
-    end: Vec3,
-}
-
-impl Hittable for DynamicSphere {
-    fn intersect<T: RangeBounds<f32>>(&self, ray: &Ray, range: T) -> Option<Hit> {
-        let sphere = Sphere {
-            center: self.sphere.center * (1.0 - ray.time) + self.end * ray.time,
-            ..self.sphere
-        };
-
-        sphere.intersect(ray, range)
-    }
-}
 
 /// Random vector with each component in `[-1.0, 1.0)`.
 fn random_vec3<T: rand::RngCore>(rng: &mut T) -> Vec3 {
@@ -224,16 +137,10 @@ impl Material for Dielectric {
     }
 }
 
-/// Basic renderable unit.
-struct Object {
-    shape: Shape,
-    material: Arc<dyn Material>,
-}
-
 fn render(
     rt: &mut RenderTarget,
     camera: &Camera,
-    objects: &[Object],
+    objects: &[Node],
     max_depth: usize,
     sample_count: usize,
     progress_bar: Option<&ProgressBar>,
@@ -261,14 +168,13 @@ fn render(
 
                             match objects
                                 .iter()
-                                .filter_map(|f| {
-                                    f.shape
-                                        .intersect(&ray, 0.001..=f32::INFINITY)
-                                        .map(|hit| (hit, &f.material))
+                                .filter_map(|node| {
+                                    node.intersect(&ray, &(0.001..=f32::INFINITY))
+                                        .map(|hit| (node, hit))
                                 })
-                                .min_by(|(a, _), (b, _)| a.t.total_cmp(&b.t))
+                                .min_by(|(_, a), (_, b)| a.t.total_cmp(&b.t))
                             {
-                                Some((hit, material)) => {
+                                Some((node, hit)) => {
                                     depth += 1;
 
                                     // Generate random vector on unit sphere via rejection.
@@ -283,15 +189,17 @@ fn render(
                                         }
                                     };
 
-                                    if let Some(Scatter {
-                                        ray: scattered_ray,
-                                        attenuation: scattered_attenuation,
-                                    }) = material.scatter(&rv3, &ray, &attenuation, &hit)
-                                    {
-                                        ray = scattered_ray;
-                                        attenuation = scattered_attenuation;
-                                    } else {
-                                        return Vec3::ZERO;
+                                    if let Node::Shape { shape: _, material } = node {
+                                        if let Some(Scatter {
+                                            ray: scattered_ray,
+                                            attenuation: scattered_attenuation,
+                                        }) = material.scatter(&rv3, &ray, &attenuation, &hit)
+                                        {
+                                            ray = scattered_ray;
+                                            attenuation = scattered_attenuation;
+                                        } else {
+                                            return Vec3::ZERO;
+                                        }
                                     }
                                 }
                                 None => {
@@ -347,10 +255,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
     );
 
-    // objects
-    let mut objects: Vec<Object> = vec![
-        // ground
-        Object {
+    // declare renderable objects
+    let mut objects: Vec<Node> = vec![
+        Node::Shape {
             shape: Shape::Sphere(Sphere {
                 center: Vec3::new(0.0, -1000.0, 0.0),
                 radius: 1000.0,
@@ -359,7 +266,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 albedo: Color::new(0.5, 0.5, 0.5),
             }),
         },
-        Object {
+        Node::Shape {
             shape: Shape::Sphere(Sphere {
                 center: Vec3::new(0.0, 1.0, 0.0),
                 radius: 1.0,
@@ -368,7 +275,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 refraction_index: 1.5,
             }),
         },
-        Object {
+        Node::Shape {
             shape: Shape::Sphere(Sphere {
                 center: Vec3::new(-4.0, 1.0, 0.0),
                 radius: 1.0,
@@ -377,7 +284,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 albedo: Color::new(0.4, 0.2, 0.1),
             }),
         },
-        Object {
+        Node::Shape {
             shape: Shape::Sphere(Sphere {
                 center: Vec3::new(4.0, 1.0, 0.0),
                 radius: 1.0,
@@ -402,7 +309,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     // diffuse
                     x if x < 0.8 => {
                         let albedo = Color::new(rng.random(), rng.random(), rng.random());
-                        objects.push(Object {
+                        objects.push(Node::Shape {
                             shape: Shape::DynamicSphere(DynamicSphere {
                                 sphere: Sphere {
                                     center,
@@ -421,7 +328,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             z: rng.random_range(0.5..=1.0),
                         });
                         let fuzz: f32 = rng.random();
-                        objects.push(Object {
+                        objects.push(Node::Shape {
                             shape: Shape::Sphere(Sphere {
                                 center,
                                 radius: 0.2,
@@ -431,7 +338,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     // glass
                     _ => {
-                        objects.push(Object {
+                        objects.push(Node::Shape {
                             shape: Shape::Sphere(Sphere {
                                 center,
                                 radius: 0.2,
