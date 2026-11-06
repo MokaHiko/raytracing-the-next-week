@@ -1,6 +1,6 @@
 use std::ops::RangeBounds;
 
-use crate::ray::Ray;
+use crate::{aabb::Aabb, ray::Ray};
 use glam::Vec3;
 
 /// Returned by [`Hittable::intersect`].
@@ -21,4 +21,7 @@ pub trait Hittable {
     /// Returns the ray parameter `t` of hit point `P(t) = O + tD`
     /// or [`None`] if misses.
     fn intersect<T: RangeBounds<f32>>(&self, r: &Ray, range: &T) -> Option<Hit>;
+
+    /// Returns an [`Aabb`] that would contain this hittable object.
+    fn aabb(&self) -> Aabb;
 }

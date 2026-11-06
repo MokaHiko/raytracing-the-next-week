@@ -13,6 +13,7 @@ use rayon::prelude::*;
 use std::sync::Arc;
 use std::{env, error::Error, io::Write};
 
+mod aabb;
 mod camera;
 mod color;
 mod hit;

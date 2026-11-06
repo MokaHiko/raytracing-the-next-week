@@ -3,6 +3,7 @@ use std::ops::RangeBounds;
 use glam::Vec3;
 
 use crate::{
+    aabb,
     hit::{Hit, Hittable},
     ray::Ray,
 };
@@ -17,6 +18,13 @@ impl Hittable for Shape {
         match self {
             Shape::Sphere(sphere) => sphere.intersect(r, range),
             Shape::DynamicSphere(dyn_sphere) => dyn_sphere.intersect(r, range),
+        }
+    }
+
+    fn aabb(&self) -> aabb::Aabb {
+        match self {
+            Shape::Sphere(sphere) => sphere.aabb(),
+            Shape::DynamicSphere(dyn_sphere) => dyn_sphere.aabb(),
         }
     }
 }
@@ -63,6 +71,10 @@ impl Hittable for Sphere {
             front_face,
         })
     }
+
+    fn aabb(&self) -> aabb::Aabb {
+        aabb::Aabb::new(self.center - self.radius, self.center + self.radius)
+    }
 }
 
 pub struct DynamicSphere {
@@ -78,5 +90,16 @@ impl Hittable for DynamicSphere {
         };
 
         sphere.intersect(ray, range)
+    }
+
+    fn aabb(&self) -> aabb::Aabb {
+        let start = self.sphere.aabb();
+        let end = Sphere {
+            center: self.end,
+            ..self.sphere
+        }
+        .aabb();
+
+        start.union(&end)
     }
 }
