@@ -128,8 +128,8 @@ impl Bvh {
                 let max_dim = bounds.max_position();
 
                 nodes[start..end].sort_by(|a, b| {
-                    let a = a.aabb().interval.1[max_dim];
-                    let b = b.aabb().interval.1[max_dim];
+                    let a = a.aabb().interval.0[max_dim];
+                    let b = b.aabb().interval.0[max_dim];
                     a.total_cmp(&b)
                 });
 
