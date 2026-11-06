@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::{env, error::Error, io::Write};
 
 mod aabb;
+mod bvh;
 mod camera;
 mod color;
 mod hit;
@@ -24,10 +25,11 @@ mod shape;
 
 use camera::{Camera, Description as CameraDescription};
 use color::Color;
-use hit::{Hit, Hittable};
+use hit::Hit;
 use ray::Ray;
 use render_target::RenderTarget;
 
+use crate::bvh::Bvh;
 use crate::node::Node;
 use crate::shape::{DynamicSphere, Shape, Sphere};
 
@@ -141,7 +143,7 @@ impl Material for Dielectric {
 fn render(
     rt: &mut RenderTarget,
     camera: &Camera,
-    objects: &[Node],
+    world: &Bvh,
     max_depth: usize,
     sample_count: usize,
     progress_bar: Option<&ProgressBar>,
@@ -167,14 +169,7 @@ fn render(
                                 break Vec3::ZERO;
                             }
 
-                            match objects
-                                .iter()
-                                .filter_map(|node| {
-                                    node.intersect(&ray, &(0.001..=f32::INFINITY))
-                                        .map(|hit| (node, hit))
-                                })
-                                .min_by(|(_, a), (_, b)| a.t.total_cmp(&b.t))
-                            {
+                            match world.intersect(&ray, &(0.001..=f32::INFINITY)) {
                                 Some((node, hit)) => {
                                     depth += 1;
 
@@ -354,6 +349,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let world = Bvh::new(objects);
+
     // render w progress bar
     let pb = ProgressBar::new(iheight as u64);
     pb.set_style(
@@ -364,7 +361,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .progress_chars("=>-"),
     );
 
-    render(&mut rt, &camera, &objects, 50, 500, Some(&pb));
+    render(&mut rt, &camera, &world, 50, 500, Some(&pb));
     pb.finish();
 
     // Output to '.ppm' format.
